@@ -7,7 +7,7 @@ const test = require('node:test');
 const databasePath = path.join(os.tmpdir(), `finskienovosti-rss-limit-${process.pid}-${Date.now()}.db`);
 process.env.DATABASE_PATH = databasePath;
 const db = require('../src/db');
-const { fetchAllNews } = require('../src/fetchNews');
+const { fetchAllNews, importFeedEntry } = require('../src/fetchNews');
 const { balancedEntries, dailyRssLimit, helsinkiDay, isRssEntryFromDay, rssDailyAllowance } = require('../src/rssDailyLimit');
 
 test.after(() => {
@@ -115,4 +115,14 @@ test('a feed that never answers does not block the other news sources', async ()
     importEntry: async (source) => ({ sourceId: source.id }),
   });
   assert.deepEqual(articles, [{ sourceId: 'hs' }]);
+});
+
+test('a stalled translator releases the RSS slot without saving an untranslated article', async () => {
+  const originalUrl = 'https://example.test/stalled-translation';
+  await assert.rejects(importFeedEntry(
+    { id: 'yle', name: 'YLE' },
+    { title: 'Uusi uutinen', summary: 'Suomenkielinen uutinen', link: originalUrl, isoDate: new Date().toISOString() },
+    { fetchText: async () => '', translate: () => new Promise(() => {}), translationTimeoutMs: 20 }
+  ), /translation_timeout/);
+  assert.equal(db.articleExists(originalUrl), false);
 });

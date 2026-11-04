@@ -99,7 +99,11 @@ async function fetchArticleText(originalUrl, {
   }
 }
 
-async function importFeedEntry(source, entry) {
+async function importFeedEntry(source, entry, {
+  fetchText = fetchArticleText,
+  translate = getRussianVersion,
+  translationTimeoutMs = 45000,
+} = {}) {
   const titleFi = (entry.title || '').trim();
   const summaryFi = stripHtml(entry.contentSnippet || entry.content || entry.summary || '');
   const originalUrl = entry.link || entry.guid;
@@ -122,12 +126,12 @@ async function importFeedEntry(source, entry) {
 
   rememberPendingArticle({ sourceId: source.id, sourceName: source.name, titleFi, summaryFi: summaryFi.slice(0, 800), publishedAt });
 
-  const articleTextFi = await fetchArticleText(originalUrl);
+  const articleTextFi = await fetchText(originalUrl);
   const translationSourceFi = articleTextFi.length > summaryFi.length ? articleTextFi : summaryFi;
-  const result = await limitAiCalls(() => getRussianVersion({
+  const result = await limitAiCalls(() => withTimeout(() => translate({
     titleFi, summaryFi: translationSourceFi, sourceName: source.name,
     hasFullArticle: translationSourceFi === articleTextFi && Boolean(articleTextFi),
-  }));
+  }), translationTimeoutMs, 'translation_timeout'));
   if (result.method === 'fallback-original') return null;
 
   const articleId = insertArticle({
@@ -207,4 +211,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { fetchAllNews, fetchArticleText, findPendingSimilarArticle, getCachedNews, rememberPendingArticle, resetPendingArticles };
+module.exports = { fetchAllNews, fetchArticleText, findPendingSimilarArticle, getCachedNews, importFeedEntry, rememberPendingArticle, resetPendingArticles };
