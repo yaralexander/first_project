@@ -1,6 +1,7 @@
 const dns = require('dns').promises;
 const https = require('https');
 const net = require('net');
+const { withTimeout } = require('./withTimeout');
 
 const MAX_REDIRECTS = 3;
 const MAX_BYTES = 512 * 1024;
@@ -88,8 +89,12 @@ function createPinnedLookup(record) {
   };
 }
 
-function requestHtml(url, address) {
+function requestHtml(url, address, timeoutMs = TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
+    let timer;
+    let responseStream;
+    const fail = (error) => { clearTimeout(timer); reject(error); };
+    const succeed = (value) => { clearTimeout(timer); resolve(value); };
     const request = https.request(url, {
       method: 'GET',
       headers: { 'User-Agent': 'FinskieNovostiImporter/1.0', Accept: 'text/html,application/xhtml+xml' },
@@ -98,42 +103,55 @@ function requestHtml(url, address) {
       // (address, family) callback contract in Node 20 and Node 24.
       autoSelectFamily: false,
       lookup: createPinnedLookup(address),
-      timeout: TIMEOUT_MS,
+      timeout: timeoutMs,
     }, (response) => {
+      responseStream = response;
       const chunks = [];
       let size = 0;
       const contentLength = Number.parseInt(response.headers['content-length'] || '0', 10);
       if (contentLength > MAX_BYTES) {
         response.destroy();
-        reject(new Error('response_too_large'));
+        fail(new Error('response_too_large'));
         return;
       }
       response.on('data', (chunk) => {
         size += chunk.length;
         if (size > MAX_BYTES) {
           response.destroy();
-          reject(new Error('response_too_large'));
+          fail(new Error('response_too_large'));
           return;
         }
         chunks.push(chunk);
       });
-      response.on('end', () => resolve({
+      response.on('end', () => succeed({
         statusCode: response.statusCode || 0,
         headers: response.headers,
         body: Buffer.concat(chunks).toString('utf8'),
       }));
+      response.on('error', () => fail(new Error('request_failed')));
+      response.on('aborted', () => fail(new Error('request_failed')));
+      response.on('close', () => {
+        if (!response.complete) fail(new Error('request_failed'));
+      });
     });
     request.on('timeout', () => request.destroy(new Error('request_timeout')));
-    request.on('error', () => reject(new Error('request_failed')));
+    request.on('error', () => fail(new Error('request_failed')));
+    // The socket timeout is idle-time only. A peer can otherwise keep this
+    // response open forever by sending an occasional byte.
+    timer = setTimeout(() => {
+      fail(new Error('request_timeout'));
+      responseStream?.destroy();
+      request.destroy();
+    }, timeoutMs);
     request.end();
   });
 }
 
-async function fetchExternalHtml(value, { resolver = resolveSafeHost, requester = requestHtml } = {}) {
+async function fetchExternalHtml(value, { resolver = resolveSafeHost, requester = requestHtml, timeoutMs = TIMEOUT_MS } = {}) {
   let url = parseExternalUrl(value);
   for (let redirectCount = 0; redirectCount <= MAX_REDIRECTS; redirectCount += 1) {
-    const address = await resolver(url.hostname);
-    const response = await requester(url, address);
+    const address = await withTimeout(() => resolver(url.hostname), timeoutMs);
+    const response = await withTimeout(() => requester(url, address, timeoutMs), timeoutMs);
     if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
       if (!response.headers.location || redirectCount === MAX_REDIRECTS) throw new Error('redirect_failed');
       url = parseExternalUrl(new URL(response.headers.location, url).href);

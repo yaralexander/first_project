@@ -100,3 +100,19 @@ test('admin limit caps new RSS articles across refreshes before translation work
   assert.equal((await fetchAllNews(options)).length, 1);
   assert.equal(db.countRssArticlesImportedOn(), 5);
 });
+
+test('a feed that never answers does not block the other news sources', async () => {
+  db.setSystemSettings({ rss_daily_limit: '50' });
+  const day = helsinkiDay();
+  const sampleTime = new Date(`${day}T16:00:00Z`);
+  const articles = await fetchAllNews({
+    sources: [{ id: 'yle', name: 'YLE' }, { id: 'hs', name: 'Helsingin Sanomat' }],
+    now: () => sampleTime,
+    feedTimeoutMs: 20,
+    loadFeed: (source) => source.id === 'yle'
+      ? new Promise(() => {})
+      : Promise.resolve({ items: [{ title: 'Uutinen', link: 'https://example.test/healthy-feed', isoDate: sampleTime.toISOString() }] }),
+    importEntry: async (source) => ({ sourceId: source.id }),
+  });
+  assert.deepEqual(articles, [{ sourceId: 'hs' }]);
+});

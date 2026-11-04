@@ -76,6 +76,45 @@ test('HTTPS request pins the verified address and disables address auto-selectio
   }
 });
 
+test('HTTPS article response cannot keep an import open indefinitely', async () => {
+  const originalRequest = https.request;
+  let responseDestroyed = false;
+  https.request = (_url, _options, onResponse) => {
+    const request = new EventEmitter();
+    request.destroy = () => {};
+    request.end = () => {
+      process.nextTick(() => {
+        const response = new EventEmitter();
+        response.headers = { 'content-type': 'text/html' };
+        response.statusCode = 200;
+        response.destroy = () => { responseDestroyed = true; };
+        onResponse(response);
+        response.emit('data', Buffer.from('<main>Never ends'));
+      });
+    };
+    return request;
+  };
+  try {
+    await assert.rejects(requestHtml(new URL('https://example.com/'), PUBLIC_IPV4, 20), /request_timeout/);
+    assert.equal(responseDestroyed, true);
+  } finally {
+    https.request = originalRequest;
+  }
+});
+
+test('DNS and requester deadlines let a stalled article import finish with an error', async () => {
+  const never = new Promise(() => {});
+  await assert.rejects(fetchExternalHtml('https://example.com/', {
+    resolver: () => never,
+    timeoutMs: 20,
+  }), /request_timeout/);
+  await assert.rejects(fetchExternalHtml('https://example.com/', {
+    resolver: async () => PUBLIC_IPV4,
+    requester: () => never,
+    timeoutMs: 20,
+  }), /request_timeout/);
+});
+
 test('fetches a valid HTTPS HTML response through verified mock DNS and request layers', async () => {
   const result = await fetchExternalHtml('https://example.com/news', {
     resolver: async (hostname) => {

@@ -18,6 +18,7 @@ const {
 const { slugify } = require('./slugify');
 const { compareArticles } = require('./articleSimilarity');
 const { extractArticleContent, fetchExternalHtml } = require('./importArticle');
+const { withTimeout } = require('./withTimeout');
 const { balancedEntries, dailyRssLimit, helsinkiDay, isRssEntryFromDay, rssDailyAllowance } = require('./rssDailyLimit');
 
 const parser = new Parser({
@@ -142,7 +143,7 @@ async function importFeedEntry(source, entry) {
   return articleId ? getArticleById(articleId) : null;
 }
 
-async function fetchAllNews({ sources = SOURCES, loadFeed = (source) => parser.parseURL(source.url), importEntry = importFeedEntry, now = () => new Date() } = {}) {
+async function fetchAllNews({ sources = SOURCES, loadFeed = (source) => parser.parseURL(source.url), importEntry = importFeedEntry, now = () => new Date(), feedTimeoutMs = 20000 } = {}) {
   const limit = dailyRssLimit(getSystemSetting('rss_daily_limit', '50'));
   const startedAt = now();
   const day = helsinkiDay(startedAt);
@@ -155,7 +156,7 @@ async function fetchAllNews({ sources = SOURCES, loadFeed = (source) => parser.p
   const enabled = sources.filter((source) => isNewsSourceEnabled(source.id));
   const feeds = (await Promise.all(enabled.map(async (source) => {
     try {
-      const feed = await loadFeed(source);
+      const feed = await withTimeout(() => loadFeed(source), feedTimeoutMs, 'feed_timeout');
       const entries = (feed.items || [])
         .filter((entry) => !source.creator || String(entry.creator || '').trim().toLocaleLowerCase('fi-FI') === source.creator)
         .filter((entry) => isRssEntryFromDay(entry, day))
