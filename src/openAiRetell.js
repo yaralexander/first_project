@@ -1,17 +1,31 @@
 const { formatGlossaryForPrompt } = require('./glossary');
 
 const API_URL = 'https://api.openai.com/v1/responses';
-const MODEL = process.env.OPENAI_MODEL || 'gpt-5-nano';
+const MODEL = process.env.OPENAI_MODEL || 'gpt-6-luna';
+const MODEL_FALLBACKS = (process.env.OPENAI_FALLBACK_MODELS || 'gpt-6-luna,gpt-6.1-terra')
+  .split(',')
+  .map((model) => model.trim())
+  .filter(Boolean);
+const MODELS = [...new Set([MODEL, ...MODEL_FALLBACKS])];
 const API_KEY = process.env.OPENAI_API_KEY || '';
 const PROMPT_VERSION = 6;
+let activeModelIndex = 0;
 
 class OpenAiProviderError extends Error {
-  constructor(message, { status = 0, code = 'request_failed', billing = false } = {}) {
+  constructor(message, {
+    status = 0,
+    code = 'request_failed',
+    billing = false,
+    modelUnavailable = false,
+    model = '',
+  } = {}) {
     super(message);
     this.name = 'OpenAiProviderError';
     this.status = status;
     this.code = code;
     this.billing = billing;
+    this.modelUnavailable = modelUnavailable;
+    this.model = model;
   }
 }
 
@@ -49,7 +63,17 @@ function isBillingError(status, code, message) {
     || text.includes('exceeded your current quota');
 }
 
-async function openAiRetellArticle({ titleFi, summaryFi, sourceName, hasFullArticle = false }, attempt = 1) {
+function isModelUnavailable(status, code, message) {
+  const normalizedCode = String(code || '').toLowerCase();
+  const normalizedMessage = String(message || '').toLowerCase();
+  return status === 404
+    || ['model_not_found', 'model_deprecated', 'unsupported_model'].includes(normalizedCode)
+    || /model.{0,50}(deprecated|does not exist|not found|unavailable|not available)/i.test(normalizedMessage)
+    || /(deprecated|not found).{0,50}model/i.test(normalizedMessage);
+}
+
+async function openAiRetellArticle(article, attempt = 1, model = MODELS[activeModelIndex] || MODEL) {
+  const { titleFi, summaryFi, sourceName, hasFullArticle = false } = article;
   if (!API_KEY) {
     throw new OpenAiProviderError('OPENAI_API_KEY не задан', { code: 'missing_api_key' });
   }
@@ -61,7 +85,7 @@ async function openAiRetellArticle({ titleFi, summaryFi, sourceName, hasFullArti
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      model: MODEL,
+      model,
       instructions: SYSTEM_PROMPT,
       input: [
         {
@@ -91,18 +115,29 @@ async function openAiRetellArticle({ titleFi, summaryFi, sourceName, hasFullArti
   if ((response.status === 429 || response.status >= 500) && attempt <= 3) {
     const waitMs = Math.min(8000, attempt * 1500);
     await new Promise((resolve) => setTimeout(resolve, waitMs));
-    return openAiRetellArticle({ titleFi, summaryFi, sourceName, hasFullArticle }, attempt + 1);
+    return openAiRetellArticle(article, attempt + 1, model);
   }
 
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
     const code = payload?.error?.code || payload?.error?.type || 'request_failed';
     const message = payload?.error?.message || `HTTP ${response.status}`;
-    throw new OpenAiProviderError(`OpenAI API: ${message}`, {
+    const modelUnavailable = isModelUnavailable(response.status, code, message);
+    const error = new OpenAiProviderError(`OpenAI API: ${message}`, {
       status: response.status,
       code,
       billing: isBillingError(response.status, code, message),
+      modelUnavailable,
+      model,
     });
+    const modelIndex = MODELS.indexOf(model);
+    const nextModel = modelUnavailable && modelIndex >= 0 ? MODELS[modelIndex + 1] : null;
+    if (nextModel) {
+      activeModelIndex = Math.max(activeModelIndex, modelIndex + 1);
+      console.warn(`[openai-retell] модель ${model} недоступна; переключаюсь на ${nextModel}`);
+      return openAiRetellArticle(article, 1, nextModel);
+    }
+    throw error;
   }
 
   const payload = await response.json();
@@ -118,16 +153,21 @@ async function openAiRetellArticle({ titleFi, summaryFi, sourceName, hasFullArti
   if (!parsed.titleRu || !parsed.summaryRu) {
     throw new OpenAiProviderError('OpenAI вернул неполный пересказ', { code: 'invalid_response' });
   }
+  const modelIndex = MODELS.indexOf(model);
+  if (modelIndex >= 0) activeModelIndex = Math.max(activeModelIndex, modelIndex);
   return {
     titleRu: String(parsed.titleRu).trim(),
     summaryRu: String(parsed.summaryRu).trim(),
+    model,
   };
 }
 
 module.exports = {
   MODEL,
+  MODELS,
   OpenAiProviderError,
   PROMPT_VERSION,
   isBillingError,
+  isModelUnavailable,
   openAiRetellArticle,
 };

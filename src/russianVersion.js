@@ -103,7 +103,7 @@ function notifyProviderFailure(provider, error) {
 function canUseEmergencyFreeFallback(provider, error) {
   return provider === 'openai'
     && FREE_FALLBACK_PROVIDER === 'google'
-    && (Boolean(error?.billing) || error?.code === 'missing_api_key');
+    && (Boolean(error?.billing) || error?.code === 'missing_api_key' || Boolean(error?.modelUnavailable));
 }
 
 function notifyFreeFallbackEnabled() {
@@ -111,7 +111,7 @@ function notifyFreeFallbackEnabled() {
     notificationKey: 'google-free-fallback-enabled',
     level: 'warning',
     title: 'Включён бесплатный резервный перевод',
-    body: 'OpenAI недоступен из-за ключа или баланса. Новые статьи временно переводятся через бесплатный Google Translate без гарантии качества. Проверьте баланс OpenAI.',
+    body: 'OpenAI временно недоступен из-за ключа, баланса или отсутствия рабочей модели. Новые статьи временно переводятся через бесплатный Google Translate без гарантии качества. Проверьте настройки OpenAI.',
   });
 }
 

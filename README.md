@@ -39,8 +39,9 @@ SITE_URL=https://finskienovosti.fi
 TRUST_PROXY=1
 RUSSIAN_PROVIDER=openai
 OPENAI_API_KEY=...
-OPENAI_MODEL=gpt-5-nano
-OPENAI_ASSISTANT_MODEL=gpt-5-nano
+OPENAI_MODEL=gpt-6-luna
+OPENAI_ASSISTANT_MODEL=gpt-6-luna
+OPENAI_FALLBACK_MODELS=gpt-6-luna,gpt-6.1-terra
 TELEGRAM_BOT_TOKEN=...
 TELEGRAM_CHAT_ID=...
 ```
@@ -123,14 +124,18 @@ DIGITRANSIT_API_KEY=...
 ```env
 RUSSIAN_PROVIDER=openai
 OPENAI_API_KEY=...
-OPENAI_MODEL=gpt-5-nano
-OPENAI_ASSISTANT_MODEL=gpt-5-nano
+OPENAI_MODEL=gpt-6-luna
+OPENAI_ASSISTANT_MODEL=gpt-6-luna
+OPENAI_FALLBACK_MODELS=gpt-6-luna,gpt-6.1-terra
 OPENAI_TRANSCRIBE_MODEL=gpt-4o-mini-transcribe
 ```
 
 Ключ создаётся в OpenAI Platform и хранится только как secret в Coolify.
-`gpt-5-nano` выбран как наиболее дешёвая подходящая модель для коротких
-пересказов. Если OpenAI сообщает об исчерпанной квоте или отсутствующем ключе,
+`gpt-6-luna` выбран для коротких высокочастотных задач. Если выбранная модель
+устарела или недоступна, приложение автоматически пробует следующую модель из
+`OPENAI_FALLBACK_MODELS` и запоминает рабочую модель до перезапуска. Если все
+модели недоступны, включённый бесплатный резерв Google Translate также может
+перевести статьи. Если OpenAI сообщает об исчерпанной квоте или отсутствующем ключе,
 админка получает системное уведомление, а новые статьи автоматически
 переводятся аварийным бесплатным методом:
 
